@@ -1,0 +1,32 @@
+# Silabs Simplicity / Gecko SDK (multi-GB, installed out-of-tree)
+/sdk/
+gecko_sdk*/
+simplicity_sdk*/
+# Build output
+build/
+*.o
+*.elf
+# Local OpenOCD scratch dumps
+recon/scratch/
+# Large vendored SVD payload (re-fetchable via recon/fetch_svd.sh)
+recon/vendor/
+# Toolchain (re-fetchable via tools/fetch-toolchain.sh)
+tools/arm-gnu-toolchain*/
+tools/slc_cli/
+tools/jdk-x64/
+tools/zap-apack/
+tools/*.tar.xz
+tools/*.tar.gz
+tools/*.zip
+tools/*.log
+
+# HIL suite local env
+tools/hil/suite/.venv/
+__pycache__/
+tools/commander-cli/
+tools/commander-extract/
+
+# Bench config (real hosts, entities, credentials)
+tools/hil/bench.env
+
+*.pyc

@@ -1,0 +1,152 @@
+# ikea-tradfri-symfonisk-dial-open-firmware: Home Assistant blueprint for a dial in emulate mode
+# (OEM E1744 wire). Renders the E1744 move/stop events into an ESPHome
+# light's glide fade engine instead of light.turn_on step ramps.
+#
+# Constants: 0.65 trim on steps after the first (it matches the travel a
+# light.turn_on(brightness_step_pct) ramp effectively covers, since that
+# loses about 35% to mid-fade step computation), first step untrimmed, a
+# wake write for off lights, and deliberately NO stop branch: a glide_to to
+# HA's state retargets to a lagging echo and annihilates gestures under
+# batched radio delivery, so stop = stop issuing steps (mode:restart
+# cancels the ramp).
+blueprint:
+  name: Symfonisk Rotary → ESPHome Glide (brightness)
+  description: >
+    Renders the E1744 move/stop wire (via the zigbee2mqtt event entity) as a
+    paced ramp with mode:restart stop-by-cancellation and a watchdog, writing
+    the fixture's glide_step fade engine for smooth interpolation. Requires
+    the target ESPHome device to include common/light/glide.yaml.
+  domain: automation
+  input:
+    dial_event:
+      name: Dial action event entity
+      description: The event.<dial>_action entity from zigbee2mqtt.
+      selector:
+        entity:
+          filter:
+            domain: event
+    target_light:
+      name: Target light
+      selector:
+        entity:
+          filter:
+            domain: light
+    glide_service:
+      name: Glide step service
+      description: >
+        The device's glide_step service, e.g.
+        esphome.light_example_lamp_glide_step.
+      selector:
+        text:
+    glide_trim:
+      name: Glide travel trim
+      description: >
+        Fraction of commanded travel applied to steps after the first
+        (0.65 matches the travel a light.turn_on step ramp effectively
+        covers, which loses about 35% to mid-fade step computation).
+      default: 0.65
+      selector:
+        number:
+          min: 0.3
+          max: 1.0
+          step: 0.05
+    step_pct:
+      name: Step size (percent)
+      description: Brightness percent per paced step.
+      default: 4
+      selector:
+        number:
+          min: 1
+          max: 20
+          step: 0.5
+    interval_ms:
+      name: Step interval (ms)
+      description: Pacing between steps, also the glide duration of each step.
+      default: 120
+      selector:
+        number:
+          min: 40
+          max: 500
+          step: 10
+    max_seconds:
+      name: Ramp watchdog (seconds)
+      description: Longest a single move may keep issuing steps.
+      default: 12
+      selector:
+        number:
+          min: 1
+          max: 60
+          step: 1
+
+mode: restart
+max_exceeded: silent
+
+triggers:
+  - trigger: state
+    entity_id: !input dial_event
+    # z2m restart replay guard: ignore the transition out of unavailable/unknown.
+    not_from: [unavailable, unknown]
+
+variables:
+  light: !input target_light
+  trim: !input glide_trim
+  step_pct: !input step_pct
+  interval_ms: !input interval_ms
+  interval_s: "{{ interval_ms / 1000 }}"
+  max_seconds: !input max_seconds
+  max_count: "{{ (max_seconds / interval_s) | int }}"
+  delta_units: "{{ 255 * step_pct / 100 * (trim | float(0.65)) }}"
+  et: "{{ trigger.to_state.attributes.event_type if trigger.to_state else none }}"
+
+conditions:
+  - "{{ et not in [none, 'None', ''] }}"
+
+actions:
+  - choose:
+      - conditions: "{{ et == 'toggle' }}"
+        sequence:
+          - action: light.toggle
+            target:
+              entity_id: "{{ light }}"
+            data:
+              transition: 0.4
+      - conditions: "{{ et in ['brightness_step_up', 'brightness_step_down'] }}"
+        sequence:
+          - action: light.turn_on
+            target:
+              entity_id: "{{ light }}"
+            data:
+              brightness_step_pct: "{{ (step_pct * 2) * (1 if et == 'brightness_step_up' else -1) }}"
+              transition: "{{ interval_s * 2 }}"
+      - conditions: "{{ et in ['brightness_move_up', 'brightness_move_down'] }}"
+        sequence:
+          # Rotate-while-off parity: glide_step is inert on an off lamp, so
+          # replicate a light.turn_on(brightness_step_pct) wake write once, then glide.
+          - if:
+              - "{{ states(light) == 'off' }}"
+            then:
+              - action: light.turn_on
+                target:
+                  entity_id: "{{ light }}"
+                data:
+                  brightness_step_pct: "{{ step_pct * (1 if et == 'brightness_move_up' else -1) }}"
+                  transition: "{{ interval_s * 2 }}"
+              - delay:
+                  milliseconds: "{{ interval_ms | int }}"
+          - repeat:
+              while:
+                - "{{ repeat.index <= max_count }}"
+              sequence:
+                # First step untrimmed — gives a lossless first write, as a
+                # light.turn_on step ramp has no prior fade to overlap.
+                - action: !input glide_service
+                  data:
+                    delta: >-
+                      {{ (delta_units / (trim | float(0.65)) if repeat.index == 1 else delta_units)
+                         * (1 if et == 'brightness_move_up' else -1) }}
+                    duration_ms: "{{ interval_ms | int }}"
+                - delay:
+                    milliseconds: "{{ interval_ms | int }}"
+      # NO stop branch, deliberately: a glide_to(HA state)
+      # stop retargets to a lagging echo and annihilates gestures under
+      # batched radio delivery. Stop semantics = mode:restart cancellation.

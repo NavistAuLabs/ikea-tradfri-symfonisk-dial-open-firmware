@@ -1,0 +1,54 @@
+name: Feature request
+description: Propose a change to what the firmware, converter, or blueprints do.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Emulate mode only reproduces the OEM E1744 wire. Feel and UX proposals
+        belong to custom mode. A new config knob needs a hand capture that
+        justifies it.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What can you not do today? Describe your setup, not the fix.
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behaviour
+      description: What should the dial or converter do instead?
+    validations:
+      required: true
+
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Mode affected
+      options:
+        - Custom
+        - Emulate
+        - Both
+        - Not mode specific
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: What you tried instead
+      description: Which existing options or automations did you rule out, and why?
+    validations:
+      required: true
+
+  - type: textarea
+    id: compatibility
+    attributes:
+      label: Effect on existing setups
+      description: Does an existing setup keep working unchanged? Does the wire or the config change?
+    validations:
+      required: true

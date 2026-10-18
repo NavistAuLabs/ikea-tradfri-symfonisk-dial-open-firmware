@@ -1,0 +1,79 @@
+name: release
+
+# Every push to main is a release. The tag is created inside this run.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Re-release a version whose tag already exists
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  gate:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - id: v
+        name: Version, tag and changelog checks
+        env:
+          FORCE: ${{ inputs.force || 'false' }}
+        run: |
+          V=$(cat VERSION)
+          echo "$V" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "VERSION '$V' is not semver"; exit 1; }
+          grep -qF "## [$V]" CHANGELOG.md || { echo "CHANGELOG.md has no ## [$V] section"; exit 1; }
+          if git rev-parse -q --verify "refs/tags/v$V" >/dev/null && [ "$FORCE" != "true" ]; then
+            echo "tag v$V already exists (use workflow_dispatch force)"; exit 1
+          fi
+          PREV=$(git tag -l 'v*.*.*' --sort=-v:refname | head -1 | sed 's/^v//')
+          if [ -n "$PREV" ] && [ "${V%%.*}" != "${PREV%%.*}" ]; then
+            awk -v v="## [$V]" 'index($0,v)==1{f=1;next} /^## \[/{f=0} f' CHANGELOG.md | grep -q '^### Breaking' \
+              || { echo "major bump $PREV -> $V needs a ### Breaking heading in its CHANGELOG section"; exit 1; }
+          fi
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+
+  verify:
+    needs: gate
+    uses: ./.github/workflows/ci.yml
+
+  publish:
+    needs: [gate, verify]
+    runs-on: ubuntu-24.04
+    env:
+      V: ${{ needs.gate.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
+        with:
+          path: |
+            tools/*.zip
+            tools/*.tar.*
+          key: deps-${{ hashFiles('deps.lock', 'mise.toml') }}
+      - name: Build + package
+        run: |
+          docker build -t dialfw-build -f ci/Dockerfile ci
+          docker run --rm -v "$PWD":/work dialfw-build
+      - name: Assemble release assets
+        run: |
+          mkdir dist
+          cp "build/ota/dial-v$V.ota" "build/ota/dial-swd-v$V.s37" deploy/z2m/external_converters/symfonisk-dial.mjs dist/
+          python3 tools/make-ota-index.py \
+            --url-base "https://github.com/${{ github.repository }}/releases/download/v$V/" \
+            -o dist/index.json "dist/dial-v$V.ota"
+          cd dist && for f in *; do sha256sum "$f" > "$f.sha256"; done && ls -l
+      - name: Tag and publish
+        run: |
+          git tag -f "v$V" && git push -f origin "v$V"
+          awk -v v="## [$V]" 'index($0,v)==1{f=1;next} /^## \[/{f=0} f' CHANGELOG.md > notes.md
+          gh release delete "v$V" --yes 2>/dev/null || true
+          gh release create "v$V" dist/* --title "v$V" --notes-file notes.md --latest

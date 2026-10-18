@@ -1,0 +1,15 @@
+[project]
+name = "dial-substrate-suite"
+version = "0.1.0"
+description = "Substrate invariant suite (docs/reference/invariants.md) for the SYMFONISK dial bench"
+requires-python = ">=3.11"
+dependencies = ["pytest>=8", "pyyaml>=6"]
+
+[tool.pytest.ini_options]
+testpaths = ["."]
+addopts = "-ra --tb=short"
+markers = [
+    "t0: build-time checks, no bench needed",
+    "t1: bench signal-check, injector-driven, run after every flash/deploy",
+    "t2: long-run checks, scheduled/overnight",
+]

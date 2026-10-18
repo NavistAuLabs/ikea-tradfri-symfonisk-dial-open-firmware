@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# T0 gates on EVERY commit — nobody commits past a broken pin.
+# Install: git config core.hooksPath tools/git-hooks   (runs in ~3s).
+# Bypass only with --no-verify plus a reason in the commit body.
+set -e
+cd "$(git rev-parse --show-toplevel)"
+gcc -Wall -Werror -o /tmp/dial_logic_test_hook firmware/dial/dial_logic.c \
+    firmware/dial/test/test_dial_logic.c && /tmp/dial_logic_test_hook >/dev/null \
+    || { echo "PRE-COMMIT: host logic tests FAILED" >&2; exit 1; }
+python3 tools/sim/glide_sim.py >/dev/null \
+    || { echo "PRE-COMMIT: glide sim gates FAILED" >&2; exit 1; }
+echo "pre-commit: T0 gates green"

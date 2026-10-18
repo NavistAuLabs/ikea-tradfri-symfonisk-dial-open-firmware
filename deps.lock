@@ -1,0 +1,30 @@
+# Pinned toolchain downloads, read by tools/fetch-toolchain.sh.
+#   name  platform  version  url  sha256
+# platform: all | mac | linux | mac-arm64 | linux-x64 (most specific match wins the lookup).
+# Several lines for one name+platform are tried in order; the first URL that
+# downloads AND matches sha256 is used. A mismatch is never accepted.
+# gecko_sdk is a git checkout: the last column is the tag's commit sha, not a sha256.
+#
+# silabs.com serves 403 to every non-browser client (Akamai), so the official
+# URL below fails in scripts; it stays first as the source of record. Download
+# it in a browser and drop it into tools/ under the filename in the URL to use it.
+
+gecko_sdk  all        v4.4.6   https://github.com/SiliconLabs/gecko_sdk.git  59d2160fe448b13730a91c0f019a8b4c53c43eb2
+
+# slc-cli: mac = 5.11.0.0 (official only; zip already in tools/ hashes below).
+# linux = 5.10.0.0 via third-party mirror.
+slc_cli    mac        5.11.0.0 https://www.silabs.com/documents/login/software/slc_cli_mac.zip  745a8fae8f88279105f4f414b215bfe6e7f3bf16f246ef60f8f5d337a81d6793
+slc_cli    linux      5.10.0.0 https://www.silabs.com/documents/login/software/slc_cli_linux.zip  a231690468273272427ea7c094429d86099d99a2511622d18f6d0b928e23767f
+slc_cli    linux      5.10.0.0 https://r2.pargon.nl/slc_cli_linux_5.10.0.0.zip  a231690468273272427ea7c094429d86099d99a2511622d18f6d0b928e23767f
+
+zap        mac-arm64  v2024.09.27 https://github.com/project-chip/zap/releases/download/v2024.09.27/zap-mac-arm64.zip  62990fb064366036d6506680a0bd52ffbf09f21f3039ea6dc220b49bdfde818e
+zap        linux-x64  v2024.09.27 https://github.com/project-chip/zap/releases/download/v2024.09.27/zap-linux-x64.zip  22beeae3cf33b04792be379261d68695b5c96986d3b80700c22b1348f4c0421e
+
+# JDK for slc: mac needs an x86_64 JVM (Rosetta). Linux uses the system JDK (apt openjdk-21).
+jdk        mac        21.0.11+10 https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.11%2B10/OpenJDK21U-jdk_x64_mac_hotspot_21.0.11_10.tar.gz  34180eb03e6d207c388cce3da668f6cc7cd7508c185c24782fadac2c9c0e66f9
+
+# Simplicity Commander (gbl/ota create). mac = 1v24p3b1989 (official only).
+# linux = 1v17p0b1771, the only anonymous mirror found (no newer one exists there).
+commander  mac        1v24p3b1989 https://www.silabs.com/documents/public/software/SimplicityCommander-Mac.zip  97190d24f579230819d58cb54f12fb2d7ac0f43367395299cba34568b556012a
+commander  linux      1v17p0b1771 https://www.silabs.com/documents/public/software/SimplicityCommander-Linux.zip  ce7b9138c54f4fa0a24c48c8347e55e3e5f8b402d7f32615771bd0403c2d8962
+commander  linux      1v17p0b1771 https://r2.pargon.nl/SimplicityCommander-Linux_1v17p0b1771.zip  ce7b9138c54f4fa0a24c48c8347e55e3e5f8b402d7f32615771bd0403c2d8962

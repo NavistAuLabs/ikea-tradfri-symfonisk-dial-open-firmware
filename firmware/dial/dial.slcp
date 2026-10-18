@@ -1,0 +1,176 @@
+project_name: dial
+label: SYMFONISK dial - encoder firmware
+package: Zigbee
+category: Zigbee Application
+quality: production
+description: This is a Zigbee 3.0 switch application using NVM3 as the persistent storage.
+author: Silicon Laboratories, Inc.
+
+component:
+  - id: emlib_pcnt    # PCNT0 quadrature decode for the PA0/PA1 encoder
+  - id: emlib_adc     # ADC0 AVDD (battery) measurement
+  - id: gpiointerrupt # PB13 button edge interrupt
+  - id: cli
+    instance:
+      - example
+  - id: iostream_recommended_stream
+  - id: zigbee_debug_print
+  - id: zigbee_pro_leaf_stack
+  - id: zigbee_zll
+  - id: zigbee_zcl_framework_core
+  - id: zigbee_zcl_cli
+  - id: zigbee_core_cli
+  - id: zigbee_basic
+  - id: zigbee_counters
+  - id: zigbee_reporting   # handle ZCL Configure Reporting (z2m sets up battery reports)
+  - id: zigbee_end_device_support
+  - id: zigbee_find_and_bind_initiator
+  - id: zigbee_identify
+  - id: zigbee_groups_client
+  - id: zigbee_interpan
+  - id: zigbee_network_steering
+  - id: zigbee_scan_dispatch
+  - id: zigbee_scenes_client
+  - id: zigbee_update_tc_link_key
+  - id: zigbee_zll_commissioning_client
+  - id: zigbee_zll_commissioning_common
+  - id: zigbee_zll_scenes_client
+  - id: zigbee_zll_utility_client
+  # NB: simple_led / simple_button are deliberately NOT used — we drive PB15 (LED),
+  # PB12/PB13 (buttons), and PA0/PA1 (encoder) directly in led.c/button.c/pcnt_encoder.c
+  # to avoid the custom-board pin-config headache.
+  - id: zigbee_application_bootloader
+  # OTA campaign (2026-07-13): client + policy + external-slot storage. The
+  # storage driver is the BOOTLOADER's (util_eeprom -> bootloader_interface ->
+  # our dial-bootloader's IS25LQ020B spiflash driver) — no SPI code in the app.
+  # Requires the Gecko bootloader at 0x0 (build/bootloader; app rebases to
+  # 0x4000 via zigbee_application_bootloader presence). The 0x0019 client
+  # cluster was already enabled in the .zap (Z3 sample inheritance).
+  - id: zigbee_ota_client
+  - id: zigbee_ota_client_policy
+  - id: zigbee_ota_storage_simple
+  - id: zigbee_ota_storage_simple_eeprom
+  # Slot-mode storage (first OTA attempt 2026-07-13 downloaded 100% then the
+  # device rejected with INVALID_IMAGE: the plugin's DO_NOT_USE_SLOTS default
+  # writes raw offsets, which the SDK's own docs say "will cause OTA to not
+  # work" against a Gecko STORAGE bootloader — ours is slot-based). Slot
+  # Manager + USE_FIRST_SLOT (configuration below) is the supported pairing.
+  # slot-manager.c includes printf.h unconditionally — the tiny-printf
+  # component satisfies it (we strip the CLI/debug-print stack it usually
+  # rides in on).
+  - id: printf
+  - id: slot_manager
+
+configuration:
+  - name: SL_BOARD_ENABLE_VCOM
+    value: 1
+  - name: SL_IOSTREAM_USART_VCOM_FLOW_CONTROL_TYPE
+    value: usartHwFlowControlCtsAndRts
+    condition:
+      - iostream_usart
+  - name: SL_IOSTREAM_EUSART_VCOM_FLOW_CONTROL_TYPE
+    value: eusartHwFlowControlCtsAndRts
+    condition:
+      - iostream_eusart
+  - name: SL_CLI_MAX_INPUT_ARGUMENTS
+    value: 16
+  - name: SLI_ZIGBEE_PRIMARY_NETWORK_DEVICE_TYPE
+    value: SLI_ZIGBEE_NETWORK_DEVICE_TYPE_SLEEPY_END_DEVICE
+  - name: SLI_ZIGBEE_PRIMARY_NETWORK_SECURITY_TYPE
+    value: SLI_ZIGBEE_NETWORK_SECURITY_TYPE_3_0
+  - name: EMBER_BINDING_TABLE_SIZE
+    value: 10
+  # 2026-07-09: long-poll 300s left the parent stale between touches — every frame
+  # of a short turn then fails its MAC handshake and buffers through a ~1-1.5s
+  # rejoin (the deterministic hand-lag). 5s keeps the child attached and delivers
+  # queued indirect messages (config writes) promptly; commercial sleepy dimmers
+  # poll at 3-7.5s. Battery cost accepted on the bench; revisit for production.
+  - name: EMBER_AF_PLUGIN_END_DEVICE_SUPPORT_LONG_POLL_INTERVAL_SECONDS
+    value: 5
+  - name: SL_IOSTREAM_USART_VCOM_RESTRICT_ENERGY_MODE_TO_ALLOW_RECEPTION
+    value: 0
+    condition:
+      - iostream_usart
+  - name: SL_IOSTREAM_EUSART_VCOM_RESTRICT_ENERGY_MODE_TO_ALLOW_RECEPTION
+    value: 0
+    condition:
+      - iostream_eusart
+  - name: SL_CLI_PROMPT_STRING
+    value: "\"Z3Switch>\""
+  - name: NVM3_DEFAULT_NVM_SIZE
+    value: 36864
+    condition:
+      - device_series_1
+  - name: NVM3_DEFAULT_NVM_SIZE
+    value: 32768
+    condition:
+      - device_series_2
+  # If using zigbee_secure_key_storage we do not need to support backwards
+  # compatibility because we have never deployed images with keys in PSA
+  # As a result, these lines end up saving some code space
+  - name: SL_PSA_ITS_SUPPORT_V1_DRIVER
+    value: 0
+  - name: SL_PSA_ITS_SUPPORT_V2_DRIVER
+    value: 0
+  - name: SL_PSA_ITS_SUPPORT_V3_DRIVER
+    value: 1
+  # OTA identity (2026-07-13): manuf code rides the device's 0x1002; the image
+  # type is a PRIVATE value so no index can ever match a real IKEA E1744 image
+  # against our dial (our bootloader does not enforce signatures — an offered
+  # stock image would flash and revert the dial). Value 983040 =
+  # 0x000F0000 = encoded VERSION 0.15.0; bump on every released GBL.
+  - name: EMBER_AF_PLUGIN_OTA_CLIENT_POLICY_IMAGE_TYPE_ID
+    value: 53665
+  - name: EMBER_AF_PLUGIN_OTA_CLIENT_POLICY_FIRMWARE_VERSION
+    value: 983040
+  # GBL application version (APPINFO tag). Raised above IKEA's 0x24040005
+  # while testing a downgrade-check hypothesis for the 24.4.5 takeover; the
+  # real refusal is the ECDSA signature check (docs/reference/stock-firmware.md).
+  # Our own firmware never compares it.
+  - name: SL_APPLICATION_VERSION
+    value: 0x25000000
+  - name: EMBER_AF_PLUGIN_OTA_STORAGE_SIMPLE_EEPROM_GECKO_BOOTLOADER_STORAGE_SUPPORT
+    value: USE_FIRST_SLOT
+  # Delete failed downloads (stock). Was 0 during the 07-13 storage campaign
+  # so the SWD slot-verify hook could re-validate the evidence; flipped back
+  # once OTA was accepted on the replacement flash (2026-10-07, v6->v7).
+  - name: EMBER_AF_PLUGIN_OTA_CLIENT_POLICY_DELETE_FAILED_DOWNLOADS
+    value: 1
+
+source:
+  - path: main.c
+  - path: app.c
+  - path: pcnt_encoder.c
+  - path: button.c
+  - path: dial_action.c
+  - path: dial_emulate.c
+  - path: dial_custom.c
+  - path: dial_logic.c
+  - path: led.c
+  - path: battery.c
+  - path: dial_mode.c
+  - path: dial_config.c
+
+config_file:
+  - path: config/zcl/zcl_config.zap
+    file_id: zap_configuration_file_id
+    directory: zcl
+  # P4 codegen workaround: cluster 0xFC00 (mfgCode 0x1002 "Symfonisk Gesture") is not in the
+  # stock ZCL database; secondary zcl-properties packages break zap-type.h generation.
+  # Fix: build.sh auto-injects the cluster into sdk/gecko_sdk/app/zcl/sample-extensions.xml
+  # (idempotent, self-healing on clean clone). Source of truth: tools/zcl/symfonisk-gesture-cluster.xml.
+
+include:
+  - path: ./
+
+tag:
+  - prebuilt_demo
+
+filter:
+  - name: Wireless Technology
+    value: [Zigbee]
+  - name: Device Type
+    value: [SoC]
+  - name: Project Difficulty
+    value: [Beginner]
+

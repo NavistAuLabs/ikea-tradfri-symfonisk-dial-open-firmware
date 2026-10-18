@@ -1,0 +1,68 @@
+name: Bug report
+description: The dial misbehaves, or an event does not reach Zigbee2MQTT or Home Assistant.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not attach IKEA firmware, flash dumps, or network keys. Remove
+        secrets from logs before you paste them.
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What did you expect, and what did you get instead?
+    validations:
+      required: true
+
+  - type: input
+    id: firmware-version
+    attributes:
+      label: Firmware version
+      description: The release tag, or the commit if you built it yourself.
+      placeholder: "0.15.0"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Mode
+      options:
+        - Emulate
+        - Custom
+    validations:
+      required: true
+
+  - type: input
+    id: z2m-version
+    attributes:
+      label: Zigbee2MQTT version
+    validations:
+      required: true
+
+  - type: input
+    id: ha-version
+    attributes:
+      label: Home Assistant version
+      description: Write "none" if you do not use Home Assistant.
+    validations:
+      required: true
+
+  - type: input
+    id: hardware
+    attributes:
+      label: Dial hardware and stock firmware version before conversion
+      description: The dial model and the IKEA firmware version it had before you flashed this firmware.
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Zigbee2MQTT log lines and MQTT messages around the problem.
+      render: text
+    validations:
+      required: true

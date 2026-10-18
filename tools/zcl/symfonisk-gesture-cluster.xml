@@ -1,0 +1,39 @@
+  <!-- SYMFONISK dial gesture cluster (mfgCode 0x1002, cluster 0xFC00).
+       Injected into sdk/gecko_sdk/app/zcl/sample-extensions.xml by
+       tools/apply-zcl-extensions.py at build time (idempotent).
+       Source of truth: this file. -->
+  <cluster manufacturerCode="0x1002">
+    <name>Symfonisk Gesture</name>
+    <domain>Ember</domain>
+    <description>Manufacturer-specific cluster for SYMFONISK dial gesture events.</description>
+    <code>0xFC00</code>
+    <define>SYMFONISK_GESTURE_CLUSTER</define>
+    <client init="false" tick="false">true</client>
+    <server init="false" tick="false">true</server>
+    <command source="client" code="0x00" name="gesture" optional="true">
+      <description>Dial gesture event: single/double/triple press and hold actions.</description>
+      <arg name="gesture_id" type="INT8U"/>
+      <arg name="duration_ms" type="INT16U"/>
+    </command>
+    <command source="client" code="0x01" name="rotation" optional="true">
+      <description>Cumulative curved rotation position per axis (v2.1: replaces relative
+      LevelControl/ColorControl Steps for CUSTOM rotation). pos is the running curved
+      position for the given axis, wire sign positive = CW = brighter/warmer; the receiver
+      diffs consecutive pos values (wrap-safe) so any single lost frame self-heals at the
+      next arrival instead of losing travel.</description>
+      <arg name="axis" type="INT8U"/>
+      <arg name="pos" type="INT16S"/>
+    </command>
+    <!-- These default= values differ from dial_config.h on purpose: they are static table
+         initialisers, overwritten at boot by dial_config_sync_attributes(); runtime defaults
+         live in dial_config.c. -->
+    <attribute side="server" code="0x0000" define="SYMFONISK_LVL_GAIN_X16" type="INT16U" min="0x0000" max="0xFFFF" writable="true" default="56" optional="false">lvl_gain_x16</attribute>
+    <attribute side="server" code="0x0001" define="SYMFONISK_LVL_ACCEL_MAX_X10" type="INT8U" min="0x00" max="0xFF" writable="true" default="30" optional="false">lvl_accel_max_x10</attribute>
+    <attribute side="server" code="0x0002" define="SYMFONISK_CT_GAIN_X16" type="INT16U" min="0x0000" max="0xFFFF" writable="true" default="160" optional="false">ct_gain_x16</attribute>
+    <attribute side="server" code="0x0003" define="SYMFONISK_CT_ACCEL_MAX_X10" type="INT8U" min="0x00" max="0xFF" writable="true" default="20" optional="false">ct_accel_max_x10</attribute>
+    <attribute side="server" code="0x0004" define="SYMFONISK_ACCEL_C_SLOW" type="INT8U" min="0x00" max="0xFF" writable="true" default="2" optional="false">accel_c_slow</attribute>
+    <attribute side="server" code="0x0005" define="SYMFONISK_ACCEL_C_FAST" type="INT8U" min="0x00" max="0xFF" writable="true" default="6" optional="false">accel_c_fast</attribute>
+    <attribute side="server" code="0x0006" define="SYMFONISK_EMIT_WINDOW_MS" type="INT8U" min="0x00" max="0xFF" writable="true" default="80" optional="false">emit_window_ms</attribute>
+    <attribute side="server" code="0x0007" define="SYMFONISK_INJECT_ROTATION" type="INT32U" min="0x00000000" max="0xFFFFFFFF" writable="true" default="0" optional="false">inject_rotation</attribute>
+    <attribute side="server" code="0x0008" define="SYMFONISK_SET_MODE" type="INT8U" min="0x00" max="0xFF" writable="true" default="0xFF" optional="false">set_mode</attribute>
+  </cluster>

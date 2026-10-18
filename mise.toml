@@ -1,0 +1,18 @@
+# Tool versions for the Symfonisk dial firmware build.
+#
+# mise owns the ARM cross-compiler: the Silabs-blessed 12.2.Rel1 that Gecko SDK
+# 4.4 is validated against (newer GCC can break EmberZNet builds).
+#
+# Deliberately NOT mise-managed (arch / size constraints — see deps.lock / README):
+#   - slc-cli's JVM : slc ships x86_64-only JNI native libs, so on Apple Silicon it needs
+#                     an x86_64 JDK 21 run via Rosetta (mise installs host-arch). Mac uses
+#                     the Temurin x64 JDK at tools/jdk-x64; Linux uses the system JDK.
+#   - Gecko SDK 4.4.6, slc-cli, ZAP, Simplicity Commander : pinned in deps.lock (url +
+#                     sha256/commit) and installed by tools/fetch-toolchain.sh.
+[tools]
+gcc-arm-none-eabi = "12.2.Rel1"
+
+[env]
+# slc generate needs the ZAP (ZCL codegen) adapter pack to produce zap-config.h.
+# mise exports this whenever you're in the repo, so `slc generate` just works.
+STUDIO_ADAPTER_PACK_PATH = "{{config_root}}/tools/zap-apack"

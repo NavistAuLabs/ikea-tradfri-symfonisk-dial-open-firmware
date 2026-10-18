@@ -1,0 +1,43 @@
+name: ci
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+  workflow_call:
+
+jobs:
+  host:
+    name: host tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+      - name: T0 suite (includes the host C tests)
+        run: uv run --project tools/hil/suite pytest tools/hil/suite -m t0
+
+  firmware:
+    name: firmware build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Cache SDK + toolchain downloads
+        uses: actions/cache@v6
+        with:
+          path: |
+            tools/*.zip
+            tools/*.tar.*
+          key: deps-${{ hashFiles('deps.lock', 'mise.toml') }}
+      - name: Build image
+        run: docker build -t dialfw-build -f ci/Dockerfile ci
+      - name: Fetch, build, package
+        run: docker run --rm -v "$PWD":/work dialfw-build
+      - uses: actions/upload-artifact@v7
+        with:
+          name: firmware
+          path: |
+            build/dial/build/debug/dial.s37
+            build/ota/*.ota
+            build/ota/*.s37
+          if-no-files-found: error

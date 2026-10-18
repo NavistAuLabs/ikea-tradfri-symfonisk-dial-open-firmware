@@ -1,0 +1,110 @@
+# ikea-tradfri-symfonisk-dial-open-firmware: Home Assistant blueprint for the dial's CUSTOM mode.
+#
+# Forwards the dial's healed rotation stream to an ESPHome light running the
+# glide fade engine (deploy/esphome/common-light-glide.yaml). The converter
+# publishes a cumulative-position DELTA on every rotation frame
+# (action_delta), so any arriving frame heals all earlier radio loss. The
+# automation is stateless: one trigger, one condition, one relative glide call.
+#
+#   rotation_level  -> brightness: action_delta is in brightness units
+#                      (positive = clockwise = brighter), forwarded unchanged
+#                      to <node>_glide_step.
+#   rotation_ct     -> colour temperature: action_delta is in MIREDS
+#                      (positive = clockwise = warmer), forwarded unchanged
+#                      to <node>_glide_ct_step. Skipped while the light is off.
+#
+# glide_step is inert on an off light, so a brightening turn on an off light
+# is sent as one light.turn_on at the delta's level (minimum 3) instead.
+# Dimming an off light stays a no-op.
+#
+# Requires: the dial running custom mode with the symfonisk-dial z2m external
+# converter, and the target ESPHome device including common/light/glide.yaml
+# (which provides the glide_step and glide_ct_step services).
+blueprint:
+  name: Symfonisk Dial (custom mode) → ESPHome Glide
+  description: >
+    Forward the Symfonisk dial's healed rotation deltas (brightness, and
+    colour temperature while held) to an ESPHome light's glide_step and
+    glide_ct_step services. Use with dials running the custom firmware in
+    custom mode.
+  domain: automation
+  input:
+    dial_topic:
+      name: Dial MQTT topic
+      description: >
+        The zigbee2mqtt topic for the dial, i.e. zigbee2mqtt/ followed by the
+        device's friendly name (for example zigbee2mqtt/Example Dial).
+      selector:
+        text:
+    target_light:
+      name: Target light
+      description: The light entity driven by the ESPHome node (for example light.example_lamp).
+      selector:
+        entity:
+          filter:
+            domain: light
+    esphome_node:
+      name: ESPHome node name
+      description: >
+        The ESPHome node's service prefix: the services called are
+        esphome.NODE_glide_step and esphome.NODE_glide_ct_step (for example
+        light_example_lamp).
+      selector:
+        text:
+
+mode: queued
+max: 25
+max_exceeded: silent
+
+triggers:
+  - trigger: mqtt
+    id: rot
+    topic: !input dial_topic
+    # Fires only on rotation frames carrying a healed delta; null-safe against
+    # z2m action:null wake/retained frames (default('', true)).
+    value_template: >-
+      {{ 'rot' if ((value_json.action | default('', true) | string) == 'rotation_level'
+                   and value_json.action_delta is defined) else 'other' }}
+    payload: "rot"
+  - trigger: mqtt
+    id: ct
+    topic: !input dial_topic
+    value_template: >-
+      {{ 'ct' if ((value_json.action | default('', true) | string) == 'rotation_ct'
+                  and value_json.action_delta is defined) else 'other' }}
+    payload: "ct"
+
+variables:
+  light: !input target_light
+  node: !input esphome_node
+  delta: "{{ (trigger.payload_json | default({})).get('action_delta', 0) | int(0) }}"
+
+conditions:
+  - "{{ delta != 0 }}"
+
+actions:
+  - choose:
+      - conditions: "{{ trigger.id == 'rot' }}"
+        sequence:
+          # Rotate-while-off wake: glide_step is off-inert. Brightening
+          # rotation wakes the light at the delta's level; dimming an off
+          # light stays a no-op.
+          - if:
+              - "{{ states(light) == 'off' and delta > 0 }}"
+            then:
+              - action: light.turn_on
+                target:
+                  entity_id: "{{ light }}"
+                data:
+                  brightness: "{{ [delta, 3] | max }}"
+            else:
+              - action: "esphome.{{ node }}_glide_step"
+                data:
+                  delta: "{{ delta }}"
+                  duration_ms: 100
+      - conditions: "{{ trigger.id == 'ct' and states(light) == 'on' }}"
+        sequence:
+          - action: "esphome.{{ node }}_glide_ct_step"
+            data:
+              delta: "{{ delta }}"
+              duration_ms: 100

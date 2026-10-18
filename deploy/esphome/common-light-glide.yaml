@@ -1,0 +1,368 @@
+---
+# Glide — a linear fade engine for a light, on-device. Part of
+# github.com/NavistAuLabs/ikea-tradfri-symfonisk-dial-open-firmware (deploy/esphome/).
+#
+# Why: ESPHome's built-in transitions are smootherstep and restart at zero slope on
+# every retarget, so any controller chaining short transitions produces a structural
+# decelerate/accelerate pulse at the chain rate. This engine slews the light LINEARLY
+# at the main-loop cadence (~60 Hz), with no network in the smoothness loop.
+# P0 validated it by eye: smoother than chained transitions, dead-still
+# stops, coasts through 400 ms delivery holes. See docs/explanation/research/ in the source repo.
+#
+# Interface (native API services on the node; no entities — a P0 template-number
+# interface armed itself from its boot-initial value and lit the lamp at boot):
+#   glide_step: {delta: float (+/- PERCEPTUAL wire units, 254 = full range), duration_ms: int}
+#       Relative move; deltas accumulate on the pending target IN PERCEPTUAL
+#       POSITION SPACE (v8, B1: one wire unit = one equal perceived
+#       increment — identity below the bri-40 knee, log above; design:
+#       docs/explanation/design/b1-perceptual-delta-design.md; the
+#       arithmetic mirrors tools/sim/glide_sim.py p_to/p_from EXACTLY). Exact
+#       position integral — arrival timing can't corrupt the endpoint.
+#       duration_ms is ACCEPTED BUT IGNORED (batching senders' stated durations
+#       don't sum to real time — measured). Ignored while the light is off (ZCL
+#       Step parity). glide_to stays ABSOLUTE brightness (perceptual mapping is
+#       delta semantics; an absolute target is already a destination).
+#   glide_to: {target: float (1-254), duration_ms: int}
+#       Absolute variant for bench/tooling; also inert while off.
+#   glide_ct_step: {delta: float (MIREDS, +=warmer), duration_ms: int (ignored)}
+#       CT axis (hand verdict on the stepped forwarder: "not
+#       exactly a smooth transition between temps"). LINEAR latched-tau in
+#       mireds — the mired scale is reciprocal-kelvin BECAUSE equal mired
+#       steps are ~equally perceived, so linear-mireds IS the CT analog of
+#       the v7 log-space brightness law; no second mapping. Reference:
+#       tools/sim/glide_sim.py GlideCT (gates green); this lambda
+#       mirrors its arithmetic exactly. Rails = the lamp's own mired traits.
+#       Inert while off (ZCL sense). duration_ms accepted-but-ignored (same
+#       batching-sender reasoning as glide_step).
+#       M16 hardening statement for this NEW render path: direction/bounce
+#       filtering is upstream (dial dir filter + converter seq gate — shared
+#       input path, unchanged); cold-start is stateless (latch from current;
+#       dial-side wake latency is B3.2, unchanged); radio budget is ZERO new
+#       frames (the wire already carries rotation_ct — only the forwarder's
+#       action target changes); time is wall-clock millis() like the
+#       brightness tick.
+#
+# RENDER TICK IS MERGED: one LightCall per 16ms tick serving
+# both axes. Two independent intervals would stomp each other: a LightCall
+# inherits unset fields from remote_values (that is how optimistic echo
+# works), so a CT-only call during an active brightness glide would snap
+# current brightness back to the ≤100ms-stale remote echo every tick — and
+# pinning fields per-call would false-trigger the other axis's yield check
+# on publish. One call with per-axis snapshots is stomp-free by construction.
+#
+# POLICY: latched-tau (reference: tools/sim/glide_sim.py — property-tested against
+# the measured signal corpus; the lambda mirrors its arithmetic exactly). On each
+# target change: latch rate = |target-cur| / 0.25s (floor 20 u/s) — linear arrival
+# in TAU, crisp landings, no exponential tail. Per tick: step bounded by the
+# perceptual quantum max(2.8% of level, 2/255) — smoothness by construction; large
+# backlogs catch up at the fastest smooth speed. Floor 1/255: never cross the 0%
+# PWM waveform boundary; OFF is an explicit light call and always wins.
+#
+# Usage (device file):
+#   packages:
+#     device: !include devices/my-lamp.yaml
+#     glide:  !include common/light/glide.yaml
+# Substitutions: glide_light_id (default led_panel).
+
+substitutions:
+  glide_light_id: led_panel
+
+globals:
+  - id: glide_target
+    type: float
+    restore_value: no
+    initial_value: '0.0f'
+  - id: glide_rate
+    type: float          # brightness fraction per second, derived per call
+    restore_value: no
+    initial_value: '0.0f'
+  - id: glide_active
+    type: bool
+    restore_value: no
+    initial_value: 'false'
+  - id: glide_last_ms
+    type: uint32_t
+    restore_value: no
+    initial_value: '0'
+  - id: glide_remote_snap
+    type: float
+    restore_value: no
+    initial_value: '-1.0f'
+  - id: glide_pub_ms
+    type: uint32_t
+    restore_value: no
+    initial_value: '0'
+  # ── CT axis (glide_ct) ──
+  - id: glide_ct_target
+    type: float          # mireds
+    restore_value: no
+    initial_value: '0.0f'
+  - id: glide_ct_rate
+    type: float          # mireds per second, latched per call
+    restore_value: no
+    initial_value: '0.0f'
+  - id: glide_ct_active
+    type: bool
+    restore_value: no
+    initial_value: 'false'
+  - id: glide_ct_snap
+    type: float          # remote_values CT snapshot for the yield check
+    restore_value: no
+    initial_value: '-1.0f'
+
+api:
+  services:
+    - service: glide_step
+      variables:
+        delta: float
+        duration_ms: int
+      then:
+        - lambda: |-
+            // POLICY: latched-tau — the EXACT arithmetic of tools/sim/glide_sim.py
+            // (the reference; property-tested against the measured signal corpus,
+            // ALL GATES PASS). duration_ms is ACCEPTED BUT IGNORED:
+            // a batching sender's stated durations don't sum to real time.
+            auto &lv = id(${glide_light_id}).current_values;
+            // ZCL Level Control parity: Steps are ignored while the light is off.
+            if (!lv.is_on()) return;
+            // Yield check HERE too, not only in the interval: an external write
+            // landing inside the 16ms between interval ticks would otherwise be
+            // re-snapped over by this call and the glide would continue toward
+            // the stale accumulated target (found in review).
+            {
+              float remote_now = id(${glide_light_id}).remote_values.is_on()
+                  ? id(${glide_light_id}).remote_values.get_brightness() : -2.0f;
+              if (id(glide_active)
+                  && fabsf(remote_now - id(glide_remote_snap)) > 0.0001f) {
+                id(glide_active) = false;  // external intent wins; this step re-bases
+              }
+            }
+            float cur = lv.get_brightness();
+            float base = id(glide_active) ? id(glide_target) : cur;
+            // v8 PERCEPTUAL DELTA (B1): accumulate in position
+            // space — identity below the knee (wire units ARE brightness
+            // units where the PWM/gamma floor makes ratio steps invisible),
+            // log above (one detent = equal RATIO everywhere). 254 wire
+            // units = full range from anywhere. Mirrors glide_sim.py
+            // p_to/p_from exactly; constants derived, never baked.
+            const float P_FULL = 254.0f, P_KNEE = 40.0f, P_FLOOR = 1.0f;
+            const float P_SPAN = P_KNEE - P_FLOOR;
+            const float P_A = (P_FULL - P_SPAN) / logf(254.0f / P_KNEE);
+            float cur_u = base * 255.0f;
+            float u = (cur_u < P_KNEE) ? (cur_u - P_FLOOR)
+                                       : P_SPAN + P_A * logf(cur_u / P_KNEE);
+            u += delta;
+            if (u > P_FULL) u = P_FULL;
+            if (u < 0.0f)   u = 0.0f;
+            float tgt_u = (u < P_SPAN) ? (P_FLOOR + u)
+                                       : P_KNEE * expf((u - P_SPAN) / P_A);
+            float tgt = tgt_u / 255.0f;
+            if (tgt > (254.0f / 255.0f)) tgt = 254.0f / 255.0f;
+            if (tgt < (1.0f / 255.0f))   tgt = 1.0f / 255.0f;
+            id(glide_target) = tgt;
+            // v7 LOG-SPACE latch: rate in nats/s — the eye tracks
+            // ratios (Lutron sqrt law, DALI equal-ratio steps; see
+            // docs/explanation/research/dimming-perception.md). Mirrors
+            // tools/sim/glide_sim.py v7 exactly. Floor 0.30 nats/s (2.8%
+            // residue lands <=92ms); cap 26 nats/s (full range ~213ms).
+            float r = fabsf(logf(tgt) - logf(cur)) / 0.25f;
+            if (r < 0.30f) r = 0.30f;
+            if (r > 26.0f) r = 26.0f;
+            id(glide_rate) = r;
+            // NOTE: the dt clock (glide_last_ms) is owned
+            // by the render tick now and runs unconditionally — latches no
+            // longer touch it, so one axis's event stream can't stretch the
+            // other axis's motion clock.
+            id(glide_remote_snap) = id(${glide_light_id}).remote_values.is_on()
+                ? id(${glide_light_id}).remote_values.get_brightness() : -2.0f;
+            id(glide_active)  = true;
+    - service: glide_to
+      variables:
+        target: float
+        duration_ms: int
+      then:
+        - lambda: |-
+            auto &lv = id(${glide_light_id}).current_values;
+            if (!lv.is_on()) return;
+            {
+              // same 16ms-window yield check as glide_step (absolute target, so
+              // only the active-glide arm state needs clearing)
+              float remote_now = id(${glide_light_id}).remote_values.is_on()
+                  ? id(${glide_light_id}).remote_values.get_brightness() : -2.0f;
+              if (id(glide_active)
+                  && fabsf(remote_now - id(glide_remote_snap)) > 0.0001f) {
+                id(glide_active) = false;
+              }
+            }
+            float cur = lv.get_brightness();
+            float tgt = target / 255.0f;
+            if (tgt > (254.0f / 255.0f)) tgt = 254.0f / 255.0f;
+            if (tgt < (1.0f / 255.0f))   tgt = 1.0f / 255.0f;
+            id(glide_target) = tgt;
+            float r = fabsf(logf(tgt) - logf(cur)) / 0.25f;   // v7 log-space
+            if (r < 0.30f) r = 0.30f;
+            if (r > 26.0f) r = 26.0f;
+            id(glide_rate) = r;
+            id(glide_remote_snap) = id(${glide_light_id}).remote_values.is_on()
+                ? id(${glide_light_id}).remote_values.get_brightness() : -2.0f;
+            id(glide_active)  = true;
+    - service: glide_ct_step
+      variables:
+        delta: float
+        duration_ms: int
+      then:
+        - lambda: |-
+            // CT axis: LINEAR latched-tau in MIREDS — mirrors
+            // tools/sim/glide_sim.py GlideCT exactly (the reference; gates
+            // green). See header for the law + M16 statement.
+            auto &lv = id(${glide_light_id}).current_values;
+            // ZCL sense: CT steps are ignored while the light is off.
+            if (!lv.is_on()) return;
+            // Same entry yield check as glide_step (MAJOR-1 class): an
+            // external CT write landing between ticks must win, not be
+            // re-snapped over by this call's accumulation base.
+            {
+              float remote_now = id(${glide_light_id}).remote_values.is_on()
+                  ? id(${glide_light_id}).remote_values.get_color_temperature() : -2.0f;
+              if (id(glide_ct_active)
+                  && fabsf(remote_now - id(glide_ct_snap)) > 0.0001f) {
+                id(glide_ct_active) = false;  // external intent wins; re-base
+              }
+            }
+            float cur = lv.get_color_temperature();
+            float base = id(glide_ct_active) ? id(glide_ct_target) : cur;
+            // Rails are the lamp's own traits — derived, never baked.
+            auto traits = id(${glide_light_id}).get_traits();
+            float tmin = traits.get_min_mireds();
+            float tmax = traits.get_max_mireds();
+            float tgt = base + delta;
+            if (tgt > tmax) tgt = tmax;
+            if (tgt < tmin) tgt = tmin;
+            id(glide_ct_target) = tgt;
+            // Latch: rate = |err|/TAU(0.25s), floored + capped.
+            //   floor 10/0.092 = 108.7 mireds/s — first derived as the
+            //   one-count quantum (gain-160 era) landing <=92ms, the
+            //   brightness floor's finish budget. HAND-APPROVED
+            //   at ct gain 64 ("thats good") — kept through that tune, so
+            //   its basis is now the hand verdict, not the quantum (M7/M12).
+            //   cap span/0.213s — full-span traverse matches the brightness
+            //   law's full-range tempo (ln(254)/26 nats/s ~= 213ms).
+            const float CT_RATE_FLOOR = 10.0f / 0.092f;
+            float rmax = (tmax - tmin) / 0.213f;
+            float r = fabsf(tgt - cur) / 0.25f;
+            if (r < CT_RATE_FLOOR) r = CT_RATE_FLOOR;
+            if (r > rmax) r = rmax;
+            id(glide_ct_rate) = r;
+            id(glide_ct_snap) = id(${glide_light_id}).remote_values.is_on()
+                ? id(${glide_light_id}).remote_values.get_color_temperature() : -2.0f;
+            id(glide_ct_active) = true;
+
+interval:
+  - interval: 16ms
+    then:
+      - lambda: |-
+          // MERGED render tick: ONE LightCall serves both axes —
+          // see header for why two intervals would stomp each other.
+          // dt clock first, unconditionally: latches never touch it, so one
+          // axis's event stream can't stretch the other's motion clock.
+          uint32_t now = millis();
+          float dt = (now - id(glide_last_ms)) / 1000.0f;
+          id(glide_last_ms) = now;
+          if (!id(glide_active) && !id(glide_ct_active)) return;
+          auto &lv = id(${glide_light_id}).current_values;
+          // Yield to the world: explicit off cancels both axes; a per-axis
+          // remote_values change vs that axis's arm snapshot means another
+          // caller published an intent on that axis — they win.
+          if (!lv.is_on()) {
+            id(glide_active) = false; id(glide_ct_active) = false; return;
+          }
+          if (id(glide_active)) {
+            float remote_b = id(${glide_light_id}).remote_values.is_on()
+                ? id(${glide_light_id}).remote_values.get_brightness() : -2.0f;
+            if (fabsf(remote_b - id(glide_remote_snap)) > 0.0001f)
+              id(glide_active) = false;
+          }
+          if (id(glide_ct_active)) {
+            float remote_ct = id(${glide_light_id}).remote_values.is_on()
+                ? id(${glide_light_id}).remote_values.get_color_temperature() : -2.0f;
+            if (fabsf(remote_ct - id(glide_ct_snap)) > 0.0001f)
+              id(glide_ct_active) = false;
+          }
+          if (!id(glide_active) && !id(glide_ct_active)) return;
+          if (dt <= 0.0f || dt > 0.5f) return;
+          bool move_b = id(glide_active), move_ct = id(glide_ct_active);
+          bool done_b = false, done_ct = false;
+          float next_b = 0.0f, next_ct = 0.0f;
+          if (move_b) {
+            float cur = lv.get_brightness();
+            // v7 LOG-SPACE tick: cur *= exp(+/-rate*dt) toward target — equal
+            // wall-time buys equal PERCEIVED change at every level (hand verdict
+            // unit-linear reads sluggish high / lurchy low). Unit-
+            // space 1200u/s slam guard still binds at the top end. Mirrors
+            // tools/sim/glide_sim.py v7 exactly.
+            float err_log = logf(id(glide_target)) - logf(cur);
+            // v7.2 regime split (mirrors glide_sim v7.2 exactly): below the
+            // lamp's visibility knee (~bri 40, docs/reference/hardware.md) RISES run linear+brisk —
+            // perceptual easing is wasted where the eye sees nothing and read
+            // as dead time from off (hand). Falls keep the pure log law
+            // everywhere (eased entry into dark; deep falls stay fast). At and
+            // above the knee the log law owns ALL moves incl. small ones
+            // (v7.1's floor snapped fine-tuning at every level — hand).
+            // v7.3: dark band linear BOTH directions, 130u/s — symmetric tempo
+            // (same move = same change; v7.2's up-fast/down-eased asymmetry
+            // ratcheted under bottom wiggles, wire-verified).
+            if (cur < (40.0f / 255.0f)) {
+              float rem = fabsf(id(glide_target) - cur);
+              // v7.3.1: at least the log law's knee speed — no boundary surge
+              float rate_u = (130.0f / 255.0f);
+              float knee_speed = (40.0f / 255.0f) * id(glide_rate);
+              if (knee_speed > rate_u) rate_u = knee_speed;
+              float step_u = rate_u * dt;
+              if (step_u >= rem) { next_b = id(glide_target); done_b = true; }
+              else next_b = cur + ((err_log > 0) ? step_u : -step_u);
+            } else {
+              float dstep = id(glide_rate) * dt;
+              if (fabsf(err_log) <= dstep) { next_b = id(glide_target); done_b = true; }
+              else {
+                next_b = cur * expf((err_log > 0) ? dstep : -dstep);
+                float ucap = (1200.0f / 255.0f) * dt;
+                if (fabsf(next_b - cur) > ucap) next_b = cur + ((err_log > 0) ? ucap : -ucap);
+              }
+            }
+            if (next_b < (1.0f / 255.0f)) next_b = 1.0f / 255.0f;
+          }
+          if (move_ct) {
+            // CT tick: LINEAR in mireds toward target at the latched rate —
+            // mirrors glide_sim.py GlideCT.tick() exactly.
+            float cur = lv.get_color_temperature();
+            float err = id(glide_ct_target) - cur;
+            float step = id(glide_ct_rate) * dt;
+            if (step >= fabsf(err)) { next_ct = id(glide_ct_target); done_ct = true; }
+            else next_ct = cur + ((err > 0) ? step : -step);
+          }
+          auto call = id(${glide_light_id}).turn_on();
+          if (move_b)  call.set_brightness(next_b);
+          if (move_ct) call.set_color_temperature(next_ct);
+          call.set_transition_length(0);
+          // Publish ~10Hz while gliding (observability parity with the blueprint;
+          // enables machine trajectory measurement) + always on landing.
+          // A publishing perform() sets remote_values (source: light_call.cpp
+          // set_immediately_/start_transition_ honor the publish flag), which the
+          // yield checks above compare against the armed snapshots — so refresh
+          // BOTH moving axes' snapshots to the values we are about to publish, or
+          // a glide cancels its own ramp one tick after the first publish.
+          // External writes still land on a different value and cancel as
+          // intended. Unset fields inherit remote_values (light_call.cpp
+          // validate_), and an inactive axis has current==remote (landing always
+          // publishes), so a single-axis call never moves the other axis.
+          bool pub = done_b || done_ct || (now - id(glide_pub_ms) >= 100);
+          if (pub) {
+            id(glide_pub_ms) = now;
+            if (move_b)  id(glide_remote_snap) = next_b;
+            if (move_ct) id(glide_ct_snap) = next_ct;
+          }
+          call.set_publish(pub);
+          call.set_save(false);
+          call.perform();
+          if (done_b)  id(glide_active) = false;
+          if (done_ct) id(glide_ct_active) = false;

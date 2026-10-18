@@ -1,0 +1,53 @@
+# Gecko bootloader for the SYMFONISK dial (ICC-A-1 / EFR32MG1P132F256GM32).
+# Derived from the SDK's bootloader-storage-spiflash-single sample; differences:
+#   - SLOT0_SIZE 262144: the module's external flash is an ISSI IS25LQ020B,
+#     2 Mbit = 256 KB (docs/reference/hardware.md; part string + wiring decoded from the stock
+#     bootloader in the stock flash dump) — the sample assumed 512 KB.
+#   - SPI pins are configured post-generate in the driver config header
+#     (see firmware/build-bootloader.sh): USART1, MOSI=PD15 loc23,
+#     MISO=PD14 loc21, SCLK=PD13 loc19, CS=PB11 manual GPIO — the stock
+#     bootloader's own wiring, disassembly-verified 2026-07-13.
+#   - NO signature enforcement components beyond the sample's defaults
+#     (bench product; default chosen 2026-07-13).
+project_name: dial-bootloader
+package: bootloader
+quality: production
+label: SYMFONISK dial bootloader (SPI flash storage, single slot)
+description: >
+  Gecko bootloader with external SPI flash storage (single 256 KB slot)
+  for the IKEA ICC-A-1 module, enabling zigbee2mqtt OTA of the custom
+  dial firmware.
+category: Example|Bootloader
+filter:
+  - name: "Device Type"
+    value: ["SoC"]
+  - name: "MCU"
+    value: ["Bootloader"]
+
+component:
+  - id: bootloader_core
+  - id: bootloader_crc
+  - id: bootloader_aes_sha_ecdsa
+  - id: bootloader_delay_driver
+  - id: bootloader_image_parser
+  - id: bootloader_common_storage_single
+  - id: bootloader_token_management
+  - id: bootloader_spiflash_storage
+  - id: bootloader_spi_controller_driver
+  - id: bootloader_debug
+
+configuration:
+  - name: BTL_STORAGE_BASE_ADDRESS
+    value: 0
+  - name: SLOT0_ENABLE
+    value: 1
+  - name: SLOT0_START
+    value: 0
+  - name: SLOT0_SIZE
+    value: 262144
+
+tag:
+  - hardware:component:memory:spi
+
+post_build:
+  profile: bootloader_series_1
