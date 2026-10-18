@@ -176,6 +176,14 @@ normalized to one nominal window.
 Known limitation: attribute **reads** of 0xFC00 do not get a response in custom
 mode (open item, invariant S2). Writes land and are verified behaviourally.
 
+In custom mode the Zigbee2MQTT converter exposes these as numbers on the dial's
+page and on `zigbee2mqtt/<dial>/set`, with tighter limits than the firmware:
+gains 8 and up, `accel_c_slow` 1–10, `accel_c_fast` 2–20. `set_mode` and
+`inject_rotation` are available through `/set` only. The dial is a sleepy
+device, so z2m queues a write until the dial next polls; turn the dial to
+deliver it at once. Because reads get no reply, z2m shows the value you last
+wrote.
+
 ## Emulate mode (E1744 wire contract)
 
 Emulate mode's job is the wire: the same external API and events as the stock

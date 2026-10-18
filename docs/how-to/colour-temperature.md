@@ -44,4 +44,4 @@ publish to `zigbee2mqtt/<dial>/set`, for example:
 ```
 
 Turn the dial once so that it polls and receives the write. All knobs are in the
-[configuration table](../../README.md#configuration).
+[configuration table](../reference/wire-protocol.md#configuration-attributes-cluster-0xfc00-server).

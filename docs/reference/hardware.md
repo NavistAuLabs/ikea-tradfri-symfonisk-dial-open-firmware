@@ -129,7 +129,7 @@ actually does. Treat it as a drawing of a similar board, not of this one
 - This firmware decodes the encoder with the PCNT peripheral in `OvsQuad4` mode
   and reads a signed count every tick (`firmware/dial/pcnt_encoder.c`). A healthy
   encoder gives about 111 counts per revolution. The default gains are derived
-  from that figure (see [configuration](../../README.md#configuration)).
+  from that figure (see [configuration attributes](wire-protocol.md#configuration-attributes-cluster-0xfc00-server)).
 - The stock firmware also uses PCNT, but with `TOP = 0`, so every encoder edge
   raises an overflow or underflow interrupt and the handler takes the direction
   from which one fired. At a fast spin the interrupts arrive faster than they

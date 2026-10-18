@@ -1,26 +1,52 @@
 # ikea-tradfri-symfonisk-dial-open-firmware
 
 [![CI](https://github.com/NavistAuLabs/ikea-tradfri-symfonisk-dial-open-firmware/actions/workflows/ci.yml/badge.svg)](https://github.com/NavistAuLabs/ikea-tradfri-symfonisk-dial-open-firmware/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/NavistAuLabs/ikea-tradfri-symfonisk-dial-open-firmware)](https://github.com/NavistAuLabs/ikea-tradfri-symfonisk-dial-open-firmware/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-Open replacement firmware for the IKEA SYMFONISK sound controller (E1744), the
-round Zigbee rotary dial. The stock firmware only reports that you started
-turning, in which direction, and when you stopped. It never reports how far or
-how fast you turned, and a fast spin often comes through as the wrong direction.
+**Make the IKEA SYMFONISK dial (E1744) dim your lights by how far you turn it.**
 
-This firmware has two modes:
+The stock dial only reports "started turning" and "stopped". The light then
+ramps at one fixed speed, so a small turn and a big turn do the same thing, and
+a fast spin often comes through as the wrong direction. This is replacement
+firmware for the dial that makes the light follow your hand.
 
-- **Emulate mode** sends exactly what the stock dial sends, so existing
-  Zigbee2MQTT, ZHA and deCONZ setups and blueprints keep working, minus the
-  wrong-direction bug.
-- **Custom mode** reports how far you turned, ten times a second while you turn.
-  It adds colour temperature (press and turn) and hold gestures. It needs
-  Zigbee2MQTT and the converter in this repository.
+## What you get
 
-The first install is done once, over wires soldered to the dial's radio module.
-After that, updates install over the air from Zigbee2MQTT.
+- **The light follows the dial.** Turn a little and it changes a little. Turn
+  back and it returns to where it was. A lost radio frame costs a moment of
+  latency, never brightness.
+- **Smooth fades** on ESPHome lights, with no stepping or pulsing.
+- **Colour temperature:** press the dial and turn.
+- **More gestures:** click, double click, triple click, hold, and click then hold.
+- **A stock-compatible mode.** Emulate mode looks exactly like the stock dial to
+  Zigbee2MQTT, ZHA and deCONZ, minus the wrong-direction bug, so existing
+  blueprints keep working.
+- **Over-the-air updates** from Zigbee2MQTT after the first install.
 
-Current version: see [`VERSION`](VERSION).
+## What you need
+
+- An IKEA SYMFONISK sound controller, **E1744**: the round dial. The E2123
+  SYMFONISK sound remote (gen 2) is a different product and is not supported.
+- Zigbee2MQTT for custom mode. Emulate mode works with any Zigbee coordinator.
+- For the smoothest result, Home Assistant and an ESPHome light. Any other
+  light can be driven from an automation.
+- One wired install per dial: open it, solder four wires to its radio module,
+  and run two OpenOCD commands with an FT2232H adapter such as the ESP-Prog.
+  Plan on about an hour for the first dial.
+
+## Get started
+
+1. **Flash the first install** over SWD:
+   [step-by-step guide](docs/how-to/flash-first-install-swd.md).
+2. **Pair it.** Enable Permit join in Zigbee2MQTT and press the back button 4
+   times quickly. The dial starts in emulate mode and works like a stock dial.
+3. **[Switch to custom mode](docs/how-to/switch-modes.md)** for proportional
+   dimming, and set up
+   [smooth dimming with Home Assistant](docs/how-to/smooth-dimming-home-assistant.md).
+
+Then [enable OTA updates](docs/how-to/enable-ota-updates-z2m.md) so new
+releases install over the air.
 
 ## How the firmware works
 
@@ -103,19 +129,6 @@ then returns to it.
 | Fast flashing (about 6 to 7 Hz), both buttons held 2.5 to 4 s | Mode switch building up. Release to cancel. |
 | Solid, both buttons held 4 s | Mode switch committed. The dial reboots 0.8 s later. |
 
-### Signal path
-
-```mermaid
-flowchart LR
-  dial["Dial<br/>(custom mode)"] -- "Zigbee: 0xFC00 rotation<br/>position + gestures" --> z2m["Zigbee2MQTT<br/>external converter"]
-  z2m -- "MQTT: rotation_level / rotation_ct<br/>healed action_delta" --> ha["Home Assistant<br/>symfonisk_custom_glide blueprint"]
-  ha -- "ESPHome API:<br/>glide_step / glide_ct_step" --> lamp["ESPHome light<br/>glide fade engine"]
-```
-
-The dial sends sparse position updates. The light's own fade engine draws the
-motion between them. Nothing in the chain has to detect a stop: when you stop
-turning, the frames stop and the last fade finishes.
-
 ## Using it with Home Assistant
 
 ### Smooth dimming
@@ -136,6 +149,10 @@ pulse. The glide package instead slews the light linearly from its main loop
 (every 16 ms), so new deltas extend the motion without restarting it. The
 analysis is in
 [ESPHome light internals](docs/explanation/research/esphome-light-internals.md).
+
+The dial sends sparse position updates and the light's fade engine draws the
+motion between them. Nothing in the chain has to detect a stop: when you stop
+turning, the frames stop and the last fade finishes.
 
 Steps: [smooth dimming with Home Assistant](docs/how-to/smooth-dimming-home-assistant.md).
 
@@ -165,7 +182,8 @@ or distance.
 - Store scenes 1 to 4 on group `0x0000` for the double and triple clicks.
 - Drive a light that is not ESPHome from an automation on `rotation_level`. Use
   `action_delta` (brightness units, 0 to 254 scale) as a relative brightness step.
-- Tune the response live from z2m. See [configuration](#configuration).
+- Tune the response live from z2m: gain, acceleration and the send window are
+  [configuration attributes](docs/reference/wire-protocol.md#configuration-attributes-cluster-0xfc00-server).
 
 ## Installing
 
@@ -237,34 +255,6 @@ firmware/package-ota.sh        # OTA image, index.json, first-install SWD image
 On Linux, [`ci/Dockerfile`](ci/Dockerfile) gives a reproducible build. Steps and
 known download problems: [build from source](docs/how-to/build-from-source.md).
 
-## Configuration
-
-The dial has live configuration attributes on cluster `0xFC00` (manufacturer
-code `0x1002`). In custom mode the converter exposes them as numbers on the
-dial's z2m page and on `zigbee2mqtt/<dial>/set`. Values persist on the dial. The
-firmware clamps out-of-range writes. A write that would make `accel_c_fast` less
-than or equal to `accel_c_slow` is rejected and the old value stays.
-
-| Name | Type | Default | Firmware range | z2m range | Effect |
-|---|---|---|---|---|---|
-| `lvl_gain_x16` | uint16 | 36 | 0–512 | 8–512 | Brightness units per encoder count, ×16. 36 is about 2.25 units per count, about one full 0–254 sweep per turn. |
-| `lvl_accel_max_x10` | uint8 | 10 | 10–60 | 10–60 | Maximum speed multiplier for brightness, ×10. 10 turns acceleration off. |
-| `ct_gain_x16` | uint16 | 64 | 0–1024 | 8–1024 | Mireds per encoder count, ×16. 64 is 4 mireds per count. |
-| `ct_accel_max_x10` | uint8 | 20 | 10–60 | 10–60 | Maximum speed multiplier for colour temperature, ×10. |
-| `accel_c_slow` | uint8 | 2 | 0–10 | 1–10 | Counts per window at which acceleration starts (1×). |
-| `accel_c_fast` | uint8 | 6 | 0–20, above `accel_c_slow` | 2–20 | Counts per window at which acceleration reaches its maximum. |
-| `emit_window_ms` | uint8 | 100 | 30–250 | 30–250 | Window in ms over which counts are collected before one frame is sent. |
-| `set_mode` | uint8 | — | 0–1 | via `/set` only | Write-only. 0 = emulate, 1 = custom. The dial confirms on the LED and reboots. |
-| `inject_rotation` | uint32 | — | — | via `/set` only | Write-only test input: `((counts & 0xFFFF) << 16) \| duration_ms`. Feeds synthetic encoder counts. |
-
-Between `accel_c_slow` and `accel_c_fast`, the multiplier rises linearly from 1×
-to the maximum. The defaults come from `DIAL_CONFIG_DEFAULTS` in
-[`firmware/dial/dial_config.c`](firmware/dial/dial_config.c).
-
-The dial is a sleepy device. z2m queues a write and delivers it when the dial
-next polls; turn the dial to deliver it at once. Reads of these attributes get no
-reply in custom mode (a known open issue), so z2m shows the value you last wrote.
-
 ## Hardware
 
 Full details, with sources for each fact: [hardware reference](docs/reference/hardware.md).
@@ -305,20 +295,6 @@ Full details, with sources for each fact: [hardware reference](docs/reference/ha
 - [zigbee2mqtt #23563](https://github.com/Koenkk/zigbee2mqtt/issues/23563): the
   `0xFC00` cluster ID collision in zigbee-herdsman.
 
-## Tests
-
-Two test tiers run without hardware, and CI treats them as authoritative:
-
-- Host C tests for the dial logic in [`firmware/dial/test/`](firmware/dial/test/).
-- The `t0` tier of the substrate suite, which also builds and runs the host tests:
-
-  ```sh
-  uv run --project tools/hil/suite pytest tools/hil/suite -m t0
-  ```
-
-Tiers `t1` and `t2` need a bench: a dial on SWD, a radio, an MQTT broker and a
-light. The suite is specified in [invariants](docs/reference/invariants.md).
-
 ## Documentation
 
 The [documentation index](docs/index.md) lists the how-to guides, reference and
@@ -327,8 +303,8 @@ project already paid for. Read it before changing a timing constant.
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). Every fix ships with an executable test
-in the same commit.
+See [CONTRIBUTING.md](CONTRIBUTING.md), which also covers running the tests.
+Every fix ships with an executable test in the same commit.
 
 ## Security
 
@@ -338,3 +314,41 @@ See [SECURITY.md](SECURITY.md) to report a vulnerability.
 
 MIT, see [LICENSE](LICENSE). Third-party components and what this repository
 does not contain (no IKEA firmware) are listed in [THIRD_PARTY.md](THIRD_PARTY.md).
+
+<details>
+<summary>For tools and AI assistants</summary>
+
+ikea-tradfri-symfonisk-dial-open-firmware is open replacement firmware, MIT
+licensed, for the IKEA SYMFONISK sound controller (model E1744), a battery
+Zigbee rotary dial built on the IKEA ICC-A-1 module (Silicon Labs
+EFR32MG1P132F256GM32). It is for Zigbee2MQTT and Home Assistant users who want
+the dial to control brightness in proportion to rotation.
+
+It exists because the stock firmware sends only LevelControl Move (at a fixed
+rate of 195) and Stop, so integrations cannot know how far or how fast the dial
+turned, and fast spins often report the wrong direction. IKEA has released no
+fix.
+
+Facts: C on Gecko SDK 4.4.6 and EmberZNet. Two modes. Emulate mode reproduces
+the E1744's frames and Zigbee2MQTT actions. Custom mode sends a cumulative
+rotation position on manufacturer cluster 0xFC00 (manufacturer code 0x1002)
+every 100 ms while turning, which the bundled Zigbee2MQTT external converter
+turns into `rotation_level` and `rotation_ct` actions with a loss-healing
+`action_delta`. Home Assistant blueprints and an ESPHome glide package render
+the deltas smoothly. The first install is over SWD; later updates use
+Zigbee2MQTT OTA with a private image type 0xD1A1 and the release's `index.json`.
+Versioning is semantic, starting at 0.15.0.
+
+Example: in custom mode at default settings, turning the dial clockwise by a
+tenth of a turn (about 11 encoder counts) publishes Zigbee2MQTT messages such as
+`{"action": "rotation_level", "action_delta": 9}` whose deltas add up to about
+25 brightness units on the 0–254 scale. The `symfonisk_custom_glide` blueprint
+forwards each delta to the light's `glide_step` action.
+
+Further reading: [documentation index](docs/index.md),
+[wire protocol](docs/reference/wire-protocol.md),
+[architecture](docs/explanation/architecture.md),
+[hardware reference](docs/reference/hardware.md),
+[first install over SWD](docs/how-to/flash-first-install-swd.md).
+
+</details>
