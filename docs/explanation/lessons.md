@@ -25,7 +25,7 @@ because its documentary weight kept pulling work back toward the failed approach
   windows, `f0bf371`); "proof chain closed, err 0.0 ×2" (`1257e41`; then: the lamp
   was ~6× slow underneath the entire proof chain, `3d84883`).
 - Rule: quote a verdict verbatim, with its commit and its scope. Never upgrade a
-  scoped, relative or machine claim into acceptance ([M11](#m11)).
+  scoped, relative or machine claim into acceptance ([M11](#m11--verdict-inflation-when-reading-the-record)).
 
 ## The generations
 

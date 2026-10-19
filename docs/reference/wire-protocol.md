@@ -14,7 +14,7 @@ Ground truth is the firmware (`firmware/dial/dial_custom.c`, `dial_emulate.c`,
 | Endpoint | 1 |
 | Manufacturer code | `0x1002` (4098) |
 | Manufacturer cluster | `0xFC00` (64512), "Symfonisk Gesture" |
-| ZCL TSN | wraps at 128, not 256 ([below](#zigbee-stack)) |
+| ZCL TSN | wraps at 128, not 256 ([below](#zigbee-stack-behaviour-emberznet)) |
 | Mode storage | NVM3; corrupt or missing value → emulate |
 
 The dial runs one of two modes. Each mode presents a different Basic-cluster
