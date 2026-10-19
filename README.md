@@ -14,8 +14,8 @@ firmware for the dial that makes the light follow your hand.
 ## What you get
 
 - **The light follows the dial.** Turn a little and it changes a little. Turn
-  back and it returns to where it was. A lost radio frame costs a moment of
-  latency, never brightness.
+  back and it returns to where it was. A few lost radio frames cost a moment of
+  latency, not brightness.
 - **Smooth fades** on ESPHome lights, with no stepping or pulsing.
 - **Colour temperature:** press the dial and turn.
 - **More gestures:** click, double click, triple click, hold, and click then hold.
@@ -73,9 +73,11 @@ stock dial's measured timing.
 Custom mode is the main product. Each 100 ms window that the dial is turning, it
 sends its running position on a manufacturer cluster (`0xFC00`). The position is
 cumulative, so the z2m converter turns it into a "healed" delta: if a frame is
-lost on the radio, the next frame that arrives carries the missed travel. Radio
-loss shows up as a little latency, never as lost brightness. The exact frames are
-in the [wire protocol reference](docs/reference/wire-protocol.md); the reasoning
+lost on the radio, the next frame that arrives carries the missed travel, so a
+short dropout shows up as a little latency rather than lost brightness. Two cases
+do lose travel: a dropout longer than about 3 seconds of turning (32 frames),
+and the first frame after z2m restarts, which only sets the starting point. The
+exact frames are in the [wire protocol reference](docs/reference/wire-protocol.md); the reasoning
 is in [architecture](docs/explanation/architecture.md).
 
 ### Switching modes
@@ -218,7 +220,7 @@ outline:
 
    ```sh
    openocd -f tools/efr32-swd.cfg -c "flash erase_sector 0 0 last" \
-     -c "program dial-swd-v0.15.0.s37 verify" -c "reset run" -c "shutdown"
+     -c "program dial-swd-v<version>.s37 verify" -c "reset run" -c "shutdown"
    ```
 
 7. **Pair and check.** Permit joining in Zigbee2MQTT, press the back button 4
@@ -265,7 +267,8 @@ Full details, with sources for each fact: [hardware reference](docs/reference/ha
 - **Look-alikes:** the earlier ICC-1 uses the same SoC, but on the ICC-A-1 pin
   PF3 powers the external flash, so ICC-1 pinouts are wrong on that net. The
   MGM210L is a different, Series 2 module. The E2123 (SYMFONISK sound remote gen 2) is a
-  different product. Confirm the module by the FCC ID on its silk.
+  different product. Confirm the module by the FCC ID on its silk, and do not
+  flash a dial whose module is not an ICC-A-1.
 - **SWD pads:** 6 SWCLK, 7 SWDIO, 10 RESETn, 11 VDD, 1 and 12 GND.
 - **Inputs:** encoder on PA0/PA1, about 111 counts per turn on a healthy encoder.
   Dial button PB13, back button PB12, both active low. LED on PB15.
