@@ -1,59 +1,84 @@
 name: release
 
-# Every push to main is a release. The tag is created inside this run.
+# Every push to main with an untagged VERSION (while public) cuts a release.
 on:
   push:
     branches: [main]
   workflow_dispatch:
     inputs:
       force:
-        description: Re-release a version whose tag already exists
+        description: "Release even if VERSION is already tagged or repo is private"
         type: boolean
         default: false
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   gate:
+    name: Release gate
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
     outputs:
+      release: ${{ steps.v.outputs.release }}
       version: ${{ steps.v.outputs.version }}
+      tag: ${{ steps.v.outputs.tag }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
       - id: v
         name: Version, tag and changelog checks
         env:
           FORCE: ${{ inputs.force || 'false' }}
         run: |
-          V=$(cat VERSION)
+          V=$(tr -d '[:space:]' < VERSION)
+          TAG="v${V}"
           echo "$V" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "VERSION '$V' is not semver"; exit 1; }
           grep -qF "## [$V]" CHANGELOG.md || { echo "CHANGELOG.md has no ## [$V] section"; exit 1; }
-          if git rev-parse -q --verify "refs/tags/v$V" >/dev/null && [ "$FORCE" != "true" ]; then
-            echo "tag v$V already exists (use workflow_dispatch force)"; exit 1
-          fi
           PREV=$(git tag -l 'v*.*.*' --sort=-v:refname | head -1 | sed 's/^v//')
           if [ -n "$PREV" ] && [ "${V%%.*}" != "${PREV%%.*}" ]; then
             awk -v v="## [$V]" 'index($0,v)==1{f=1;next} /^## \[/{f=0} f' CHANGELOG.md | grep -q '^### Breaking' \
               || { echo "major bump $PREV -> $V needs a ### Breaking heading in its CHANGELOG section"; exit 1; }
           fi
-          echo "version=$V" >> "$GITHUB_OUTPUT"
+          if [ -n "$PREV" ] && [ "$V" != "$PREV" ] && [ "$(printf '%s\n%s\n' "$PREV" "$V" | sort -V | tail -1)" != "$V" ]; then
+            echo "VERSION $V is below newest tag v$PREV"; exit 1
+          fi
+          echo "version=${V}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "$FORCE" = "true" ]; then
+            echo "release=true" >> "$GITHUB_OUTPUT"
+          elif [ "${{ github.event.repository.private }}" = "true" ]; then
+            echo "Repository is private; releases are disarmed until the public flip."
+            echo "release=false" >> "$GITHUB_OUTPUT"
+          elif git rev-parse -q --verify "refs/tags/${TAG}" >/dev/null; then
+            echo "Tag ${TAG} already exists; nothing to release."
+            echo "release=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "release=true" >> "$GITHUB_OUTPUT"
+          fi
 
   verify:
     needs: gate
+    if: needs.gate.outputs.release == 'true'
     uses: ./.github/workflows/ci.yml
 
   publish:
+    name: Build and publish release
     needs: [gate, verify]
+    if: needs.gate.outputs.release == 'true'
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
     env:
       V: ${{ needs.gate.outputs.version }}
-      GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/cache@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             tools/*.zip
@@ -65,15 +90,29 @@ jobs:
           docker run --rm -v "$PWD":/work dialfw-build
       - name: Assemble release assets
         run: |
-          mkdir dist
+          mkdir -p dist
           cp "build/ota/dial-v$V.ota" "build/ota/dial-swd-v$V.s37" deploy/z2m/external_converters/symfonisk-dial.mjs dist/
           python3 tools/make-ota-index.py \
             --url-base "https://github.com/${{ github.repository }}/releases/download/v$V/" \
             -o dist/index.json "dist/dial-v$V.ota"
-          cd dist && for f in *; do sha256sum "$f" > "$f.sha256"; done && ls -l
-      - name: Tag and publish
+          (
+            cd dist
+            sha256sum "dial-swd-v$V.s37" "dial-v$V.ota" index.json symfonisk-dial.mjs > SHA256SUMS
+            for f in "dial-swd-v$V.s37" "dial-v$V.ota" index.json symfonisk-dial.mjs; do
+              sha256sum "$f" > "$f.sha256"
+            done
+            cat SHA256SUMS
+            ls -la
+          )
+      - name: Extract release notes
         run: |
-          git tag -f "v$V" && git push -f origin "v$V"
           awk -v v="## [$V]" 'index($0,v)==1{f=1;next} /^## \[/{f=0} f' CHANGELOG.md > notes.md
-          gh release delete "v$V" --yes 2>/dev/null || true
-          gh release create "v$V" dist/* --title "v$V" --notes-file notes.md --latest
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
+        with:
+          tag_name: ${{ needs.gate.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          name: ${{ needs.gate.outputs.tag }}
+          body_path: notes.md
+          make_latest: true
+          files: dist/*

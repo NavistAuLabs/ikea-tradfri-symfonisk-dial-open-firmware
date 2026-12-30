@@ -1,0 +1,43 @@
+name: Audit
+
+permissions:
+  contents: read
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+jobs:
+  workflow-pins:
+    name: Workflow SHA pins
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify all GitHub Actions are pinned to full commit SHAs
+        run: |
+          if grep -rnE '^\s*-?\s*uses:\s*[^#]+@' .github/workflows/ | grep -vE '@[0-9a-f]{40}(\s+#.*)?$'; then
+            echo "::error::Unpinned GitHub Action reference(s) found above. Pin all actions to a 40-char commit SHA."
+            exit 1
+          fi
+
+  python-audit:
+    name: Python dependency audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
+      - name: Audit locked Python dependencies
+        run: |
+          uv export --project tools/hil/suite --frozen --no-hashes --no-emit-project -o /tmp/requirements.txt
+          uvx pip-audit -r /tmp/requirements.txt

@@ -4,7 +4,7 @@
 [![Release](https://img.shields.io/github/v/release/NavistAuLabs/ikea-tradfri-symfonisk-dial-open-firmware)](https://github.com/NavistAuLabs/ikea-tradfri-symfonisk-dial-open-firmware/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-**Make the IKEA SYMFONISK dial (E1744) dim your lights by how far you turn it.**
+Open firmware for the IKEA SYMFONISK dial (E1744).
 
 The stock dial only reports "started turning" and "stopped". The light then
 ramps at one fixed speed, so a small turn and a big turn do the same thing, and
@@ -317,6 +317,8 @@ See [SECURITY.md](SECURITY.md) to report a vulnerability.
 
 MIT, see [LICENSE](LICENSE). Third-party components and what this repository
 does not contain (no IKEA firmware) are listed in [THIRD_PARTY.md](THIRD_PARTY.md).
+
+*Built by **[NavistAuLabs](https://github.com/NavistAuLabs)** (a **[Navist](https://navist.com.au)** lab project).*
 
 <details>
 <summary>For tools and AI assistants</summary>

@@ -1,0 +1,113 @@
+#!/usr/bin/env python3
+"""Count-guarded atomic version bumper for ikea-tradfri-symfonisk-dial-open-firmware.
+
+Usage:
+    ./scripts/set-version X.Y.Z [--dry-run] [--no-verify]
+
+Updates VERSION and firmware/dial/dial.slcp's encoded OTA FIRMWARE_VERSION
+(major<<24 | minor<<16 | patch<<8) atomically after checking every expected
+match count. Does not edit CHANGELOG.md — write release notes by hand.
+"""
+
+from __future__ import annotations
+
+import argparse
+import re
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+SEMVER_RE = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$")
+DEPLOYED_LEGACY_VERSION = 14
+
+
+def encode_ota_version(version: str) -> int:
+    m = SEMVER_RE.match(version)
+    if not m:
+        raise ValueError(f"invalid version {version!r} (expected MAJOR.MINOR.PATCH)")
+    major, minor, patch = (int(p) for p in m.groups())
+    if not (0 <= major < 256 and 0 <= minor < 256 and 0 <= patch < 256):
+        raise ValueError(f"version components must each be < 256 for OTA encoding: {version!r}")
+    encoded = (major << 24) | (minor << 16) | (patch << 8)
+    if encoded <= DEPLOYED_LEGACY_VERSION:
+        raise ValueError(f"encoded version {encoded} must exceed legacy version {DEPLOYED_LEGACY_VERSION}")
+    return encoded
+
+
+def build_rules(version: str, encoded: int) -> list[tuple[str, str, str, int]]:
+    encoded_hex = f"0x{encoded:08X}"
+    return [
+        (
+            "VERSION",
+            r"(?s)\A[0-9]+\.[0-9]+\.[0-9]+\n?\Z",
+            f"{version}\n",
+            1,
+        ),
+        (
+            "firmware/dial/dial.slcp",
+            r"(Value )\d+( =\n\s*# )0x[0-9A-Fa-f]{8}( = encoded VERSION )[0-9]+\.[0-9]+\.[0-9]+(;)",
+            rf"\g<1>{encoded}\g<2>{encoded_hex}\g<3>{version}\g<4>",
+            1,
+        ),
+        (
+            "firmware/dial/dial.slcp",
+            r"(EMBER_AF_PLUGIN_OTA_CLIENT_POLICY_FIRMWARE_VERSION\n\s*value:\s*)\d+",
+            rf"\g<1>{encoded}",
+            1,
+        ),
+    ]
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="Set version across all firmware manifests.")
+    ap.add_argument("version", help="Target semver version (e.g. 0.16.0)")
+    ap.add_argument("--dry-run", action="store_true", help="Preview changes without writing")
+    ap.add_argument("--no-verify", action="store_true", help="Reserved for compatibility with standard script flags")
+    args = ap.parse_args()
+
+    try:
+        encoded = encode_ota_version(args.version)
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
+    rules = build_rules(args.version, encoded)
+    file_texts: dict[Path, str] = {}
+    original_texts: dict[Path, str] = {}
+    errors: list[str] = []
+
+    for rel, pattern, repl, expected in rules:
+        path = ROOT / rel
+        if not path.exists():
+            errors.append(f"missing file: {rel}")
+            continue
+        if path not in file_texts:
+            content = path.read_text(encoding="utf-8")
+            file_texts[path] = content
+            original_texts[path] = content
+        new, count = re.subn(pattern, repl, file_texts[path])
+        if count != expected:
+            errors.append(f"{rel}: expected {expected} match(es) for {pattern!r}, found {count}")
+            continue
+        file_texts[path] = new
+
+    if errors:
+        print("aborting before writing anything:", file=sys.stderr)
+        for err in errors:
+            print(f"  - {err}", file=sys.stderr)
+        return 1
+
+    print(f"target version: {args.version} (OTA fileVersion {encoded} / 0x{encoded:08X})")
+    for path, new in file_texts.items():
+        old = original_texts[path]
+        rel = path.relative_to(ROOT)
+        status = "unchanged" if old == new else ("would update" if args.dry_run else "updated")
+        print(f"{status}: {rel}")
+        if not args.dry_run and old != new:
+            path.write_text(new, encoding="utf-8")
+
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
